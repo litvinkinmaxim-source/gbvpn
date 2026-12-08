@@ -1,0 +1,37 @@
+{
+  "name": "gbvpn",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Pay-per-GB VPN with censorship-resistant mobile access: billing + metering control plane on top of Remnawave",
+  "scripts": {
+    "prisma:generate": "node node_modules/prisma/build/index.js generate --schema apps/api/prisma/schema.prisma",
+    "dev:api": "node --import tsx --watch apps/api/src/server.ts",
+    "dev:worker": "node --import tsx --watch apps/api/src/worker.ts",
+    "dev:bot": "node --import tsx --watch apps/bot/src/index.ts",
+    "dev:web": "pnpm --filter @gbvpn/web dev",
+    "start:api": "node --import tsx apps/api/src/server.ts",
+    "start:worker": "node --import tsx apps/api/src/worker.ts",
+    "start:bot": "node --import tsx apps/bot/src/index.ts",
+    "build:web": "pnpm --filter @gbvpn/web build",
+    "start:web": "pnpm --filter @gbvpn/web start",
+    "test": "node node_modules/vitest/vitest.mjs run",
+    "test:integration": "node node_modules/vitest/vitest.mjs run --config vitest.integration.config.ts",
+    "typecheck": "node node_modules/typescript/bin/tsc -p tsconfig.json",
+    "seed": "node --import tsx apps/api/prisma/seed.ts",
+    "migrate": "node node_modules/prisma/build/index.js migrate deploy --schema apps/api/prisma/schema.prisma",
+    "dbpush": "node node_modules/prisma/build/index.js db push --schema apps/api/prisma/schema.prisma"
+  },
+  "engines": {
+    "node": ">=22"
+  },
+  "devDependencies": {
+    "@types/node": "^22.10.0",
+    "prisma": "6.19.3",
+    "tsx": "^4.19.2",
+    "typescript": "^5.7.3",
+    "vitest": "^2.1.8"
+  },
+  "dependencies": {
+    "@prisma/client": "6.19.3"
+  }
+}

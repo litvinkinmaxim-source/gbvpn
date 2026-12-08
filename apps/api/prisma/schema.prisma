@@ -1,0 +1,168 @@
+// Control-plane schema: what the billing service owns. The panel (Remnawave)
+// owns nodes, xray configs and user provisioning; this schema owns money.
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+enum UserState {
+  active
+  depleted
+  blocked
+}
+
+enum OrderStatus {
+  created
+  paid
+  credited
+  canceled
+}
+
+enum PaymentProvider {
+  stars
+  ton
+}
+
+enum BalanceReason {
+  topup
+  usage
+  refund
+  admin
+}
+
+model User {
+  id              String   @id @default(uuid())
+  telegramId      BigInt   @unique
+  username        String?
+  state           UserState @default(active)
+
+  // Money in bytes. Prepaid GB: buying a package increments balanceBytes,
+  // every usage event decrements it. May be negative = grace debt.
+  balanceBytes    BigInt   @default(0)
+  usedBytes       BigInt   @default(0) // lifetime download (billed)
+  uploadedBytes   BigInt   @default(0) // lifetime upload (tracked, not billed)
+
+  // One-shot notification flags; reset on top-up, see billing/quota.ts.
+  notifiedLow     Boolean  @default(false)
+  notifiedCritical Boolean @default(false)
+
+  subToken        String   @unique
+  // In panel mode the panel's user uuid doubles as the VLESS client id.
+  panelUuid       String?  @unique
+  // node-agent mode: the VLESS client id we generated.
+  vlessId         String?  @unique
+  panelUsername   String?
+
+  createdAt       DateTime @default(now())
+  updatedAt       DateTime @updatedAt
+
+  orders          Order[]
+  usageEvents     UsageEvent[]
+  balanceEntries  BalanceEntry[]
+  nodeCounters    NodeCounter[]
+
+  @@index([state])
+}
+
+model NodeCounter {
+  // Per-(user, node) cumulative counter snapshot. Dedupes double reads and
+  // survives node restarts via the counter-reset rule in shared/pricing.ts.
+  userId          String
+  nodeId          String
+  cumulativeDown  BigInt   @default(0)
+  cumulativeUp    BigInt   @default(0)
+  updatedAt       DateTime @updatedAt
+
+  user            User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@id([userId, nodeId])
+}
+
+model UsageEvent {
+  id              String   @id @default(uuid())
+  userId          String
+  nodeId          String
+  ts              DateTime // collection time of the reading
+  up              BigInt
+  down            BigInt
+  counterReset    Boolean  @default(false)
+  createdAt       DateTime @default(now())
+
+  user            User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  // Idempotency: a retried collection with the same timestamp writes nothing.
+  @@unique([userId, nodeId, ts])
+  @@index([userId, ts])
+}
+
+model BalanceEntry {
+  id              String       @id @default(uuid())
+  userId          String
+  deltaBytes      BigInt // signed: +topup, -usage
+  reason          BalanceReason
+  refType         String? // "order" | "usage" | "admin"
+  refId           String?
+  balanceAfter    BigInt
+  createdAt       DateTime     @default(now())
+
+  user            User         @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId, createdAt])
+}
+
+model Package {
+  code            String   @id
+  title           String
+  gbBytes         BigInt
+  bonusPercent    Int      @default(0)
+  priceStars      Int // whole Stars
+  active          Boolean  @default(true)
+  sort            Int      @default(0)
+  createdAt       DateTime @default(now())
+}
+
+model Order {
+  id               String          @id @default(uuid())
+  userId           String
+  packageCode      String
+  provider         PaymentProvider
+  amount           Int // whole Stars for stars; minor units for ton
+  currency         String          @default("XTR")
+  status           OrderStatus     @default(created)
+  payload          String? // orderId passed as Telegram invoice payload
+  providerRef      String? // provider charge/invoice id
+  idempotencyKey   String          @unique
+  createdAt        DateTime        @default(now())
+  paidAt           DateTime?
+  updatedAt        DateTime        @updatedAt
+
+  user             User            @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId, createdAt])
+}
+
+model Payment {
+  id               String          @id @default(uuid())
+  provider         PaymentProvider
+  externalId       String
+  orderId          String
+  amount           Int
+  payload          String?
+  createdAt        DateTime        @default(now())
+
+  @@unique([provider, externalId])
+}
+
+model NodeHealth {
+  id          String   @id @default(uuid())
+  ts          DateTime @default(now())
+  nodeId      String
+  ok          Boolean
+  userCount   Int?
+  latencyMs   Int?
+  note        String?
+}

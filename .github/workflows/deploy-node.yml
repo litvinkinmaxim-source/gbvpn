@@ -1,0 +1,36 @@
+name: deploy-node
+
+on:
+  workflow_dispatch:
+    inputs:
+      host:
+        description: 'user@ip of the node'
+        required: true
+      agent_token:
+        description: 'AGENT_TOKEN shared with the control plane'
+        required: true
+
+jobs:
+  bootstrap:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: copy files
+        uses: appleboy/scp-action@v0.1.7
+        with:
+          host: ${{ github.event.inputs.host }}
+          username: ${{ secrets.NODE_SSH_USER }}
+          key: ${{ secrets.NODE_SSH_KEY }}
+          source: 'infra/node/agent.js,infra/node/bootstrap.sh'
+          target: '/root/gbvpn-node'
+      - name: run bootstrap
+        uses: appleboy/ssh-action@v1.2.0
+        with:
+          host: ${{ github.event.inputs.host }}
+          username: ${{ secrets.NODE_SSH_USER }}
+          key: ${{ secrets.NODE_SSH_KEY }}
+          script: |
+            cd /root/gbvpn-node/infra/node
+            GBVPN_RAW=https://raw.githubusercontent.com/${{ github.repository }}/${{ github.ref_name }} \
+            AGENT_TOKEN=${{ github.event.inputs.agent_token }} \
+            bash bootstrap.sh
