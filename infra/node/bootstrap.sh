@@ -118,7 +118,7 @@ cat > /usr/local/etc/xray/config.json <<EOF
       "streamSettings": {
         "network": "tcp",
         "security": "reality",
-        "reality": {
+        "realitySettings": {
           "show": false,
           "target": "${REALITY_DEST}",
           "xver": 0,
@@ -136,6 +136,13 @@ cat > /usr/local/etc/xray/config.json <<EOF
   ]
 }
 EOF
+
+# Catch schema mistakes here instead of leaving xray in a restart loop.
+if ! xray run -test -c /usr/local/etc/xray/config.json > /tmp/xray-config-test.log 2>&1; then
+  echo "ERROR: xray rejected the generated config:" >&2
+  cat /tmp/xray-config-test.log >&2
+  exit 1
+fi
 
 echo "==> node agent"
 if ! command -v node >/dev/null 2>&1 || [ "$(node -v | cut -d. -f1 | tr -d v)" -lt 22 ]; then

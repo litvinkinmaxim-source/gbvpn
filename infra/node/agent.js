@@ -223,16 +223,19 @@ function findEmailByPassword(registry, password) {
 const server = http.createServer(async (req, res) => {
   const url = new URL(req.url || '/', 'http://127.0.0.1');
   const isHysteriaAuth = req.method === 'POST' && url.pathname === '/auth';
+  // /health is deliberately public: it only reports liveness and no user data,
+  // so an operator can check a node from a browser.
+  const isPublicHealth = req.method === 'GET' && url.pathname === '/health';
 
   // Hysteria has no way to send our token, so /auth is protected by the
   // password registry itself and bound to localhost in the firewall.
-  if (AGENT_TOKEN && !isHysteriaAuth && req.headers['x-agent-token'] !== AGENT_TOKEN) {
+  if (AGENT_TOKEN && !isHysteriaAuth && !isPublicHealth && req.headers['x-agent-token'] !== AGENT_TOKEN) {
     send(res, 401, { error: 'unauthorized' });
     return;
   }
 
   try {
-    if (req.method === 'GET' && url.pathname === '/health') {
+    if (isPublicHealth) {
       send(res, 200, {
         ok: true,
         inbound: INBOUND_TAG,
