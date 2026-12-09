@@ -37,9 +37,15 @@ printf 'net.core.default_qdisc=fq\nnet.ipv4.tcp_congestion_control=bbr\n' > /etc
 sysctl --system >/dev/null
 
 echo "==> install xray"
-curl -Ls https://github.com/XTLS/Xray-install/raw/main/install-release.sh -o /tmp/xray-install.sh
-bash /tmp/xray-install.sh install --no-modify-path >/dev/null
-/usr/local/bin/xray version
+curl -fsSL https://github.com/XTLS/Xray-install/raw/main/install-release.sh -o /tmp/xray-install.sh
+# The upstream installer logs to stdout; keep the log and show it when it fails.
+if ! bash /tmp/xray-install.sh install > /tmp/xray-install.log 2>&1; then
+  echo "ERROR: xray install failed, last lines:" >&2
+  tail -n 40 /tmp/xray-install.log >&2
+  exit 1
+fi
+command -v xray >/dev/null || { echo "ERROR: xray binary not found after install" >&2; exit 1; }
+xray version
 
 echo "==> reality keys"
 X25519_OUT="$(/usr/local/bin/xray x25519)"
