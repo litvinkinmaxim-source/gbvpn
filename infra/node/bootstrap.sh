@@ -16,7 +16,7 @@ REALITY_PORT="${REALITY_PORT:-443}"
 REALITY_DEST="${REALITY_DEST:-www.microsoft.com:443}"
 REALITY_SNI="${REALITY_SNI:-www.microsoft.com}"
 AGENT_PORT="${AGENT_PORT:-10086}"
-AGENT_TOKEN="${AGENT_TOKEN:-}"
+AGENT_TOKEN="${AGENT_TOKEN:-$(openssl rand -hex 24)}"
 WS_DOMAIN="${WS_DOMAIN:-}"
 WS_PATH="${WS_PATH:-/ws}"
 ACME_EMAIL="${ACME_EMAIL:-}"
@@ -29,7 +29,7 @@ NODE_HOSTNAME="${NODE_HOSTNAME:-$(hostname -f)}"
 echo "==> system prep"
 export DEBIAN_FRONTEND=noninteractive
 apt-get update -qq
-apt-get install -y -qq curl wget jq ca-certificates openssl ufw >/dev/null
+apt-get install -y -qq curl wget jq ca-certificates openssl gnupg ufw >/dev/null
 
 echo "==> BBR"
 modprobe tcp_bbr || true
@@ -128,7 +128,17 @@ if ! command -v node >/dev/null 2>&1 || [ "$(node -v | cut -d. -f1 | tr -d v)" -
   apt-get install -y -qq nodejs >/dev/null
 fi
 mkdir -p /opt/gbvpn-agent /var/lib/gbvpn-agent
-curl -fsSL "${GBVPN_RAW}/infra/node/agent.js" -o /opt/gbvpn-agent/agent.js
+# Prefer the agent.js sitting next to this script (the repo is private, so the
+# raw.githubusercontent fallback only works for a public mirror).
+LOCAL_AGENT="$(dirname "$0")/agent.js"
+if [ -f "$LOCAL_AGENT" ]; then
+  cp "$LOCAL_AGENT" /opt/gbvpn-agent/agent.js
+else
+  curl -fsSL "${GBVPN_RAW}/infra/node/agent.js" -o /opt/gbvpn-agent/agent.js || {
+    echo "ERROR: cannot fetch agent.js. Copy it next to bootstrap.sh or set GBVPN_RAW to a reachable URL." >&2
+    exit 1
+  }
+fi
 
 HY2_ENV=""
 if [ -n "$HY2_DOMAIN" ]; then

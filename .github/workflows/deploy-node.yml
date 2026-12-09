@@ -7,14 +7,23 @@ on:
         description: 'user@ip of the node'
         required: true
       agent_token:
-        description: 'AGENT_TOKEN shared with the control plane'
-        required: true
+        description: 'AGENT_TOKEN (leave empty to generate one; read it in the log)'
+        required: false
+        default: ''
 
 jobs:
   bootstrap:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+      - name: generate agent token
+        id: token
+        run: |
+          if [ -n "${{ github.event.inputs.agent_token }}" ]; then
+            echo "value=${{ github.event.inputs.agent_token }}" >> "$GITHUB_OUTPUT"
+          else
+            echo "value=$(openssl rand -hex 24)" >> "$GITHUB_OUTPUT"
+          fi
       - name: copy files
         uses: appleboy/scp-action@v0.1.7
         with:
@@ -31,6 +40,4 @@ jobs:
           key: ${{ secrets.NODE_SSH_KEY }}
           script: |
             cd /root/gbvpn-node/infra/node
-            GBVPN_RAW=https://raw.githubusercontent.com/${{ github.repository }}/${{ github.ref_name }} \
-            AGENT_TOKEN=${{ github.event.inputs.agent_token }} \
-            bash bootstrap.sh
+            AGENT_TOKEN=${{ steps.token.outputs.value }} bash bootstrap.sh
