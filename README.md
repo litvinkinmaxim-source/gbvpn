@@ -48,7 +48,20 @@ pnpm dev:api & pnpm dev:worker & pnpm dev:bot & pnpm dev:web
  Нода:
 
 ```bash
-ssh root@vps 'bash -s' < infra/node/bootstrap.sh   # или workflow deploy-node.yml
+# из локальной копии репозитория (bootstrap возьмёт agent.js рядом с собой):
+scp infra/node/agent.js infra/node/bootstrap.sh root@vps:/root/
+ssh root@vps 'cd /root && AGENT_TOKEN=$(openssl rand -hex 24) bash bootstrap.sh'
+```
+
+Если копии нет, а репозиторий приватный, `archive/.../main.zip` вернёт `Not
+Found` (9 байт). Тогда либо скачать ZIP через браузер под своей учёткой, либо
+тянуть через API с токеном (право Contents: Read):
+
+```bash
+curl -L -H "Authorization: Bearer $GITHUB_TOKEN" -o gbvpn.zip \
+  https://api.github.com/repos/<owner>/<repo>/zipball/main
+unzip -q gbvpn.zip && cd */infra/node
+AGENT_TOKEN=$(openssl rand -hex 24) bash bootstrap.sh
 ```
 
 Скрипт ставит Xray с VLESS-Reality и агент; публичный ключ и shortId печатает в
