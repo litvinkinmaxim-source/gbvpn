@@ -141,6 +141,7 @@ describe('metering and billing', () => {
   });
 
   it('bills only downloaded bytes and writes one event per reading', async () => {
+    await new Promise((r) => setTimeout(r, 5)); // distinct snapshot timestamp
     traffic.set(EMAIL, { up: 50_000_000, down: 300_000_000 });
     const result = await collectOnce();
     expect(result.ok).toBe(true);
@@ -155,6 +156,7 @@ describe('metering and billing', () => {
   });
 
   it('treats a reset counter as traffic since the reset', async () => {
+    await new Promise((r) => setTimeout(r, 5)); // distinct snapshot timestamp
     traffic.set(EMAIL, { up: 60_000_000, down: 50_000_000 });
     const result = await collectOnce();
     expect(result.downBytes).toBe(50_000_000n);
@@ -167,8 +169,9 @@ describe('metering and billing', () => {
   });
 
   it('cuts the user off at zero and re-enables after a top-up', async () => {
-    // Blow through the rest of the balance in one reading.
-    traffic.set(EMAIL, { up: 0, down: 650_000_000 });
+    await new Promise((r) => setTimeout(r, 5));
+    // Blow through the rest of the balance in one reading: 650 MB left, 700 MB read.
+    traffic.set(EMAIL, { up: 0, down: 750_000_000 });
     await collectOnce();
 
     const depleted = await prisma.user.findUniqueOrThrow({ where: { id: userId } });
