@@ -4,7 +4,7 @@ on:
   workflow_dispatch:
     inputs:
       host:
-        description: 'user@ip of the node'
+        description: 'IP or root@IP of the node'
         required: true
       agent_token:
         description: 'AGENT_TOKEN (leave empty to generate one; read it in the log)'
@@ -14,8 +14,30 @@ on:
 jobs:
   bootstrap:
     runs-on: ubuntu-latest
+    env:
+      # Accept both naming schemes so an existing secret does not need renaming.
+      SSH_KEY: ${{ secrets.NODE_SSH_KEY || secrets.SSH_PRIVATE_KEY }}
+      SSH_PASSWORD: ${{ secrets.NODE_SSH_PASSWORD || secrets.SSH_PASSWORD }}
+      SSH_USER: ${{ secrets.NODE_SSH_USER || 'root' }}
     steps:
       - uses: actions/checkout@v4
+
+      - name: parse target and check credentials
+        id: target
+        run: |
+          RAW="${INPUT_HOST}"
+          HOST="${RAW#*@}"
+          if [ "$RAW" = "$HOST" ]; then USER="$SSH_USER"; else USER="${RAW%@*}"; fi
+          echo "host=$HOST" >> "$GITHUB_OUTPUT"
+          echo "user=$USER" >> "$GITHUB_OUTPUT"
+          echo "key: $([ -n "$SSH_KEY" ] && echo present || echo absent), password: $([ -n "$SSH_PASSWORD" ] && echo present || echo absent)"
+          if [ -z "$SSH_KEY" ] && [ -z "$SSH_PASSWORD" ]; then
+            echo "::error title=No SSH credentials::Add a repository secret NODE_SSH_KEY (private key) or NODE_SSH_PASSWORD. Settings -> Secrets and variables -> Actions -> New repository secret. Values entered under Variables are NOT visible to this workflow."
+            exit 1
+          fi
+        env:
+          INPUT_HOST: ${{ github.event.inputs.host }}
+
       - name: generate agent token
         id: token
         run: |
@@ -24,22 +46,24 @@ jobs:
           else
             echo "value=$(openssl rand -hex 24)" >> "$GITHUB_OUTPUT"
           fi
+
       - name: copy files
         uses: appleboy/scp-action@v0.1.7
         with:
-          host: ${{ github.event.inputs.host }}
-          username: ${{ secrets.NODE_SSH_USER }}
-          key: ${{ secrets.NODE_SSH_KEY }}
-          password: ${{ secrets.NODE_SSH_PASSWORD }}
+          host: ${{ steps.target.outputs.host }}
+          username: ${{ steps.target.outputs.user }}
+          key: ${{ env.SSH_KEY }}
+          password: ${{ env.SSH_PASSWORD }}
           source: 'infra/node/agent.js,infra/node/bootstrap.sh'
           target: '/root/gbvpn-node'
+
       - name: run bootstrap
         uses: appleboy/ssh-action@v1.2.0
         with:
-          host: ${{ github.event.inputs.host }}
-          username: ${{ secrets.NODE_SSH_USER }}
-          key: ${{ secrets.NODE_SSH_KEY }}
-          password: ${{ secrets.NODE_SSH_PASSWORD }}
+          host: ${{ steps.target.outputs.host }}
+          username: ${{ steps.target.outputs.user }}
+          key: ${{ env.SSH_KEY }}
+          password: ${{ env.SSH_PASSWORD }}
           script: |
             cd /root/gbvpn-node/infra/node
             AGENT_TOKEN=${{ steps.token.outputs.value }} bash bootstrap.sh
