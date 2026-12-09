@@ -15,15 +15,15 @@
  *   DELETE /users/:email
  *   POST   /auth         {addr, auth, tx}  <- hysteria2 HTTP auth backend
  *
- * Xray's CLI is used instead of bundling gRPC protos. The JSON shape of
- * `api adu` differs between Xray builds, so the agent tries the known variants
- * and VERIFIES each by reading the user's counter back; the working shape is
- * remembered. Override with XRAY_ADU_JSON if your build needs another one.
+ * Xray's CLI is used instead of bundling gRPC protos. `xray api adu <file>`
+ * expects an inbound config whose users get added to the inbound with the same
+ * tag, and `xray api rmu -tag=<tag> <email>` removes them.
  */
 'use strict';
 
 const http = require('node:http');
 const fs = require('node:fs');
+const os = require('node:os');
 const path = require('node:path');
 const { spawnSync } = require('node:child_process');
 
@@ -56,14 +56,17 @@ function saveRegistry(registry) {
 
 // ── xray ───────────────────────────────────────────────────────────────────
 
-function xray(args, input) {
-  const result = spawnSync(XRAY, ['api', ...args, '-s', XRAY_API], {
+function xrayApi(sub, flags = [], positional = [], input) {
+  // Flags must come before positional arguments: Go's flag parser stops at the
+  // first non-flag argument, and `adu` takes JSON files as arguments.
+  const args = ['api', sub, '-s', XRAY_API, ...flags, ...positional];
+  const result = spawnSync(XRAY, args, {
     encoding: 'utf-8',
     input,
     timeout: 10_000,
   });
   if (result.status !== 0) {
-    throw new Error(`xray ${args.join(' ')} failed: ${result.stderr || result.stdout}`);
+    throw new Error(`xray api ${sub} failed: ${(result.stderr || result.stdout || '').trim()}`);
   }
   return result.stdout || '';
 }
@@ -71,93 +74,81 @@ function xray(args, input) {
 function collectXrayStats() {
   let out;
   try {
-    out = xray(['statsquery', '--pattern', 'user']);
+    out = xrayApi('statsquery', ['--pattern', 'user']);
   } catch {
     return []; // xray is not configured on this node
   }
+
   const users = new Map();
-  const re = /user>>>([^>]+)>>>traffic>>>(up|down)\b\D*(\d+)\s*$/;
-  for (const line of out.split(/\r?\n/)) {
-    const match = line.trim().match(re);
-    if (!match) continue;
-    const [, email, kind, value] = match;
+  const add = (email, kind, value) => {
     let entry = users.get(email);
     if (!entry) {
       entry = { email, up: 0, down: 0 };
       users.set(email, entry);
     }
-    entry[kind] = Number(value);
-  }
-  return [...users.values()];
-}
+    entry[kind] += Number(value) || 0;
+  };
 
-function hasXrayUser(email) {
+  // `statsquery` prints the QueryStatsResponse as JSON:
+  // {"stat":[{"name":"user>>>email>>>traffic>>>downlink","value":"123"}]}
   try {
-    return xray(['statsquery', '--pattern', `user>>>${email}>>>`]).includes(email);
+    const parsed = JSON.parse(out);
+    const stats = parsed.stat ?? parsed.stats ?? [];
+    for (const item of stats) {
+      const name = String(item.name ?? '');
+      const match = name.match(/^user>>>(.+?)>>>traffic>>>(uplink|downlink)$/);
+      if (!match) continue;
+      add(match[1], match[2] === 'downlink' ? 'down' : 'up', item.value);
+    }
+    return [...users.values()];
   } catch {
-    return false;
+    // Fallback for builds that print plain lines: "user>>>e>>>traffic>>>down> 12"
+    const re = /user>>>([^>]+)>>>traffic>>>(uplink|downlink|up|down)\b\D*(\d+)\s*$/;
+    for (const line of out.split(/\r?\n/)) {
+      const match = line.trim().match(re);
+      if (!match) continue;
+      add(match[1], match[2].startsWith('down') ? 'down' : 'up', match[3]);
+    }
+    return [...users.values()];
   }
 }
 
-/** Candidate payload shapes for AlterInbound/AddUser across Xray builds. */
-function aduCandidates(email, id) {
-  const flow = 'xtls-rprx-vision';
-  const custom = process.env.XRAY_ADU_JSON;
-  if (custom) {
-    return [
-      custom
-        .replaceAll('{email}', email)
-        .replaceAll('{id}', id)
-        .replaceAll('{tag}', INBOUND_TAG),
-    ];
-  }
-  return [
-    JSON.stringify({ user: { id, email, flow }, inboundTag: INBOUND_TAG, protocol: 'vless' }),
-    JSON.stringify({ user: { id, email, flow }, protocol: 'vless' }),
-    JSON.stringify({ user: { id, email, flow, level: 0 } }),
-  ];
-}
-
-let workingShape = null;
-
+/**
+ * `xray api adu <file>` takes an inbound config whose users are added to the
+ * inbound with the same tag (see main/commands/all/api/inbound_user_add.go).
+ */
 function addUser(email, id) {
-  const candidates = workingShape
-    ? [workingShape.replaceAll('{email}', email).replaceAll('{id}', id)]
-    : aduCandidates(email, id);
-  const errors = [];
-  for (const payload of candidates) {
-    try {
-      xray(['adu'], payload);
-      if (hasXrayUser(email)) {
-        workingShape = payload.replaceAll(email, '{email}').replaceAll(id, '{id}');
-        console.log(`adu shape accepted: ${payload}`);
-        return;
-      }
-      errors.push('counter did not appear after adu');
-    } catch (err) {
-      errors.push(String(err.message || err));
-    }
+  const config = {
+    inbounds: [
+      {
+        tag: INBOUND_TAG,
+        listen: '127.0.0.1',
+        port: 443,
+        protocol: 'vless',
+        settings: {
+          clients: [{ id, email, flow: 'xtls-rprx-vision' }],
+          decryption: 'none',
+        },
+        streamSettings: { network: 'tcp', security: 'none' },
+      },
+    ],
+  };
+  const file = path.join(os.tmpdir(), `gbvpn-user-${Date.now()}-${Math.random().toString(16).slice(2)}.json`);
+  fs.writeFileSync(file, JSON.stringify(config));
+  try {
+    const out = xrayApi('adu', [], [file]);
+    const added = Number((out.match(/Added (\d+) user/) ?? [])[1] ?? 0);
+    if (added < 1) throw new Error(`adu added no users: ${out.trim().slice(0, 300)}`);
+  } finally {
+    fs.rmSync(file, { force: true });
   }
-  throw new Error(`xray adu failed: ${errors.join(' | ')}`);
 }
 
+/** `xray api rmu -tag=<tag> <email...>`; removal also drops live sessions. */
 function removeUser(email) {
-  // Removing the user kills its sessions and its counters.
-  const candidates = [
-    JSON.stringify({ email, inboundTag: INBOUND_TAG, protocol: 'vless' }),
-    JSON.stringify({ email }),
-  ];
-  const errors = [];
-  for (const payload of candidates) {
-    try {
-      xray(['rmu'], payload);
-      if (!hasXrayUser(email)) return;
-      errors.push('user still present');
-    } catch (err) {
-      errors.push(String(err.message || err));
-    }
-  }
-  throw new Error(`xray rmu failed: ${errors.join(' | ')}`);
+  const out = xrayApi('rmu', ['-tag', INBOUND_TAG], [email]);
+  const removed = Number((out.match(/Removed (\d+) user/) ?? [])[1] ?? 0);
+  if (removed < 1) throw new Error(`rmu removed no users: ${out.trim().slice(0, 300)}`);
 }
 
 // ── hysteria2 ──────────────────────────────────────────────────────────────
