@@ -1,0 +1,51 @@
+services:
+  db:
+    image: postgres:17-alpine
+    environment:
+      POSTGRES_USER: gbvpn
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?run setup.sh to generate .env}
+      POSTGRES_DB: gbvpn
+    volumes:
+      - db:/var/lib/postgresql/data
+    healthcheck:
+      test: ['CMD-SHELL', 'pg_isready -U gbvpn -d gbvpn']
+      interval: 5s
+      timeout: 5s
+      retries: 20
+    restart: unless-stopped
+
+  api:
+    image: gbvpn-api:local
+    build:
+      context: ../..
+      dockerfile: infra/control-plane/Dockerfile.api
+    command: ['pnpm', 'start:api']
+    env_file: .env
+    depends_on:
+      db:
+        condition: service_healthy
+    ports:
+      - '8080:8080'
+    restart: unless-stopped
+
+  worker:
+    image: gbvpn-api:local
+    command: ['pnpm', 'start:worker']
+    env_file: .env
+    depends_on:
+      db:
+        condition: service_healthy
+    restart: unless-stopped
+
+  bot:
+    build:
+      context: ../..
+      dockerfile: apps/bot/Dockerfile
+    env_file: .env
+    depends_on:
+      api:
+        condition: service_started
+    restart: unless-stopped
+
+volumes:
+  db:

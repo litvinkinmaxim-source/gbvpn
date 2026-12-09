@@ -1,0 +1,20 @@
+# Slim image for the control plane: API + worker only. The cabinet's Next build
+# is deliberately not part of it, so it can be built on a 1 GB node.
+FROM node:22-slim
+
+ENV PNPM_HOME=/pnpm \
+    PATH=/pnpm:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin \
+    PRISMA_GENERATE_SKIP_AUTOINSTALL=true
+
+RUN corepack enable && corepack prepare pnpm@9 --activate
+
+WORKDIR /app
+COPY package.json pnpm-workspace.yaml tsconfig.base.json tsconfig.json ./
+COPY packages ./packages
+COPY apps/api ./apps/api
+
+RUN pnpm install --no-frozen-lockfile --prod=false
+RUN pnpm prisma:generate
+
+EXPOSE 8080
+CMD ["pnpm", "start:api"]
