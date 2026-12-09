@@ -43,8 +43,14 @@ bash /tmp/xray-install.sh install --no-modify-path >/dev/null
 
 echo "==> reality keys"
 X25519_OUT="$(/usr/local/bin/xray x25519)"
-PRIVATE_KEY="$(echo "$X25519_OUT" | awk '/Private/ {print $2}')"
-PUBLIC_KEY="$(echo "$X25519_OUT" | awk '/Public/ {print $2}')"
+# Xray has shipped both "Private key/Public key" and "PrivateKey/Password" formats.
+PRIVATE_KEY="$(printf '%s\n' "$X25519_OUT" | awk -F': *' '/[Pp]rivate/ {print $2; exit}' | tr -d '[:space:]')"
+PUBLIC_KEY="$(printf '%s\n' "$X25519_OUT" | awk -F': *' '/([Pp]ublic|[Pp]assword)/ {print $2; exit}' | tr -d '[:space:]')"
+if [ -z "$PRIVATE_KEY" ] || [ -z "$PUBLIC_KEY" ]; then
+  echo "ERROR: cannot parse 'xray x25519' output, refusing to write a broken config:" >&2
+  printf '%s\n' "$X25519_OUT" >&2
+  exit 1
+fi
 SHORT_ID="$(openssl rand -hex 8)"
 install -d -m 700 /etc/gbvpn
 cat > /etc/gbvpn/node.env <<EOF
