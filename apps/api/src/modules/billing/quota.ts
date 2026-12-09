@@ -52,7 +52,14 @@ export async function evaluateQuota(userId: string): Promise<void> {
     critical: user.notifiedCritical,
   });
 
-  if (update) await prisma.user.update({ where: { id: userId }, data: update });
+  // Map the shared flag names (low/critical) to the Prisma columns. Doing it
+  // explicitly also keeps TS honest: a raw spread would pass unknown fields.
+  const flags: { notifiedLow?: boolean; notifiedCritical?: boolean } = {};
+  if (update.low !== undefined) flags.notifiedLow = update.low;
+  if (update.critical !== undefined) flags.notifiedCritical = update.critical;
+  if (Object.keys(flags).length > 0) {
+    await prisma.user.update({ where: { id: userId }, data: flags });
+  }
 
   switch (action) {
     case 'notify_low':

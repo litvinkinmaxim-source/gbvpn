@@ -30,6 +30,7 @@ jobs:
           host: ${{ github.event.inputs.host }}
           username: ${{ secrets.NODE_SSH_USER }}
           key: ${{ secrets.NODE_SSH_KEY }}
+          password: ${{ secrets.NODE_SSH_PASSWORD }}
           source: 'infra/node/agent.js,infra/node/bootstrap.sh'
           target: '/root/gbvpn-node'
       - name: run bootstrap
@@ -38,6 +39,7 @@ jobs:
           host: ${{ github.event.inputs.host }}
           username: ${{ secrets.NODE_SSH_USER }}
           key: ${{ secrets.NODE_SSH_KEY }}
+          password: ${{ secrets.NODE_SSH_PASSWORD }}
           script: |
             cd /root/gbvpn-node/infra/node
             AGENT_TOKEN=${{ steps.token.outputs.value }} bash bootstrap.sh
