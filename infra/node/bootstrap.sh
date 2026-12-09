@@ -29,7 +29,7 @@ NODE_HOSTNAME="${NODE_HOSTNAME:-$(hostname -f)}"
 echo "==> system prep"
 export DEBIAN_FRONTEND=noninteractive
 apt-get update -qq
-apt-get install -y -qq curl wget jq ca-certificates openssl gnupg ufw >/dev/null
+apt-get install -y -qq curl wget unzip jq ca-certificates openssl gnupg ufw >/dev/null
 
 echo "==> BBR"
 modprobe tcp_bbr || true
