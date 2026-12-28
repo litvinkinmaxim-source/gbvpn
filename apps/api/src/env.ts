@@ -12,6 +12,14 @@ const rawSchema = z.object({
   INTERNAL_SHARED_SECRET: z.string().default(''),
   ADMIN_TOKEN: z.string().default(''),
 
+  // Happ / client subscription headers. Optional values are omitted when empty.
+  PROFILE_UPDATE_INTERVAL: z.coerce.number().int().positive().default(3),
+  SUPPORT_URL: z.string().optional(),
+  TELEGRAM_BOT_USERNAME: z.string().optional(),
+  HAPP_PROVIDER_ID: z.string().optional(),
+  HAPP_FALLBACK_URL: z.string().optional(),
+  HAPP_SERVER_ADDRESS_RESOLVE: z.string().optional(),
+
   PANEL_BASE_URL: z.string().default(''),
   PANEL_USERNAME: z.string().default(''),
   PANEL_PASSWORD: z.string().default(''),

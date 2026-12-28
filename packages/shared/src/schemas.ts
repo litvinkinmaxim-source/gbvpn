@@ -24,7 +24,7 @@ export const creditSchema = z.object({
 });
 
 /** GET /sub/:token audience-selected response format. */
-export const subFormatSchema = z.enum(['v2ray', 'singbox', 'clash']);
+export const subFormatSchema = z.enum(['v2ray', 'singbox', 'clash', 'happ', 'xray']);
 
 export type EnsureUserInput = z.infer<typeof ensureUserSchema>;
 export type CreateOrderInput = z.infer<typeof createOrderSchema>;

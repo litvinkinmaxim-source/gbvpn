@@ -92,6 +92,8 @@ export function subscriptionHeaders(params: {
   expire: number;
   /** Link the client shows as "profile web page" (the cabinet). */
   webPageUrl?: string;
+  /** Hours between automatic subscription refreshes. Happ and others read this. */
+  updateIntervalHours?: number;
 }): Record<string, string> {
   const info = [
     `upload=${params.uploaded}`,
@@ -101,7 +103,7 @@ export function subscriptionHeaders(params: {
   ].join('; ');
   const headers: Record<string, string> = {
     'subscription-userinfo': info,
-    'profile-update-interval': '12',
+    'profile-update-interval': String(params.updateIntervalHours ?? 3),
     'profile-title': 'GB VPN',
   };
   if (params.webPageUrl) headers['profile-web-page-url'] = params.webPageUrl;

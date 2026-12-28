@@ -84,7 +84,10 @@ AGENT_TOKEN=$(openssl rand -hex 24) bash bootstrap.sh
 * **Подписка.** `GET /sub/:token` собирает `vless://`, `hysteria2://` из профилей
   и отдаёт клиенту заголовок `subscription-userinfo: download=…; total=…` из
   нашего баланса, поэтому остаток ГБ видно в Hiddify. Формат выбирается по
-  User-Agent, `?format=singbox` отдаёт JSON-конфиг.
+  User-Agent: Happ получает Xray JSON с профилем «Автовыбор», Clash — список
+  URI, sing-box/Hiddify — sing-box JSON. Явно: `?format=singbox`, `?format=happ`,
+  `?format=xray`. В заголовках — Happ split-routing (`routing` + `routing-enable`)
+  и стандартные Happ-параметры; российские сервисы и LAN идут напрямую.
 * **Оплата.** Telegram Stars (без юрлица) и крипта (`/webhooks/ton`,
   подпись проверяется, имена схемы сверять с документацией провайдера).
   Начисление идемпотентно по `provider_external_id`.
@@ -97,7 +100,7 @@ AGENT_TOKEN=$(openssl rand -hex 24) bash bootstrap.sh
 
 * `pnpm test` — unit на всем, где ошибаться нельзя: байт-математика, деления
   дельт и сбросы счётчиков, пороги, списание долга top-up'ом, формат ссылок и
-  `subscription-userinfo`. Сейчас 21 тест, все зелёные.
+  `subscription-userinfo`. Сейчас 36 тестов, все зелёные.
 * **Интеграционный тест** (`pnpm test:integration`, в CI — с настоящим Postgres):
   фейковый агент, реальная БД, полный цикл «начисление → списание → сброс
   счётчика → идемпотентный повтор → обнуление с отключением → повторное
