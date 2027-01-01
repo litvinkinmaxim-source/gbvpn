@@ -3,7 +3,7 @@
  *
  * Public:
  *   GET  /health
- *   GET  /sub/:token                 subscription (v2ray base64 / sing-box json)
+ *   GET  /sub/:token                 subscription (v2ray base64 / sing-box json / Happ Xray json)
  * Bot <-> API (header x-internal-token):
  *   POST /internal/users/ensure      provision or fetch a user
  *   POST /internal/orders            create an order before sending the invoice
@@ -24,8 +24,10 @@ import { ensureUser } from './modules/users/users.js';
 import { createOrder, creditOrder, creditedBytesFor } from './modules/billing/orders.js';
 import { ensureUserSchema, createOrderSchema, creditSchema, subFormatSchema } from '@gbvpn/shared';
 import {
+  detectSubscriptionFormat,
   subUrlFor,
   subscriptionBodyV2ray,
+  subscriptionHappJson,
   subscriptionHeadersFor,
   subscriptionSingbox,
 } from './modules/sub/sub.js';
@@ -215,21 +217,24 @@ app.get<{ Params: { token: string }; Querystring: { format?: string } }>(
     for (const [k, v] of Object.entries(headers)) reply.header(k, v);
     reply.header('Access-Control-Allow-Origin', '*');
 
-    const format = subFormatSchema.parse(request.query.format ?? detectFormat(request.headers['user-agent']));
+    const format = subFormatSchema.parse(
+      request.query.format ||
+        detectSubscriptionFormat(
+          typeof request.headers['user-agent'] === 'string' ? request.headers['user-agent'] : undefined,
+        ),
+    );
     if (format === 'singbox') {
       reply.type('application/json').send(subscriptionSingbox(vlessUuid, user.subToken));
       return;
     }
+    if (format === 'happ' || format === 'xray') {
+      reply.type('application/json').send(subscriptionHappJson(vlessUuid, user.subToken));
+      return;
+    }
+    // v2ray URI list: default clients, and Clash (Clash cannot parse sing-box JSON).
     reply.type('text/plain').send(subscriptionBodyV2ray(vlessUuid, user.subToken));
   },
 );
-
-function detectFormat(userAgent?: string): string {
-  if (!userAgent) return 'v2ray';
-  const ua = userAgent.toLowerCase();
-  if (ua.includes('sing-box') || ua.includes('hiddify') || ua.includes('clash')) return 'singbox';
-  return 'v2ray';
-}
 
 app.get('/admin/users', { preHandler: requireAdmin }, async (request) => {
   const page = Number((request.query as { page?: string }).page ?? '1');

@@ -9,7 +9,8 @@
 #                              :8443 (Cloudflare-proxied), for when the node IP
 #                              itself is blocked.
 #   HY2_DOMAIN=udp.example.com adds Hysteria2 on UDP/443 with HTTP auth through
-#                              the agent and per-user traffic stats.
+#                              the agent and per-user traffic stats. Port hopping
+#                              defaults to 20000-52000 (HY2_PORT_HOPPING).
 set -euo pipefail
 
 REALITY_PORT="${REALITY_PORT:-443}"
@@ -21,6 +22,10 @@ WS_DOMAIN="${WS_DOMAIN:-}"
 WS_PATH="${WS_PATH:-/ws}"
 ACME_EMAIL="${ACME_EMAIL:-}"
 HY2_DOMAIN="${HY2_DOMAIN:-}"
+HY2_PORT="${HY2_PORT:-443}"
+# Client-side hop range. The server still listens on HY2_PORT; the firewall and
+# NAT redirect every UDP port in this range to that listener.
+HY2_PORT_HOPPING="${HY2_PORT_HOPPING:-20000-52000}"
 HY2_STATS_PORT="${HY2_STATS_PORT:-9999}"
 HYSTERIA_SECRET="${HYSTERIA_SECRET:-$(openssl rand -hex 24)}"
 GBVPN_RAW="${GBVPN_RAW:-https://raw.githubusercontent.com/OWNER/GBVPN/main}"
@@ -208,10 +213,10 @@ EOF
 fi
 
 if [ -n "$HY2_DOMAIN" ]; then
-  echo "==> hysteria2 (UDP/443, HTTP auth through the agent)"
+  echo "==> hysteria2 (UDP/${HY2_PORT}, HTTP auth through the agent)"
   bash -c "$(curl -fsSL https://get.hy2.sh/)"
   cat > /etc/hysteria/config.yaml <<EOF
-listen: :443
+listen: :${HY2_PORT}
 
 acme:
   domains:
@@ -235,7 +240,41 @@ masquerade:
 EOF
   systemctl enable hysteria-server >/dev/null || systemctl enable hysteria-server.service >/dev/null || true
   systemctl restart hysteria-server || systemctl restart hysteria-server.service
-  ufw allow 443/udp >/dev/null
+  ufw allow ${HY2_PORT}/udp >/dev/null
+
+  # Port hopping: open the UDP range and redirect it to the Hysteria2 listener.
+  HY2_HOP_START="${HY2_PORT_HOPPING%-*}"
+  HY2_HOP_END="${HY2_PORT_HOPPING#*-}"
+  if [ -n "$HY2_HOP_START" ] && [ -n "$HY2_HOP_END" ] && [ "$HY2_HOP_START" != "$HY2_PORT_HOPPING" ]; then
+    echo "==> hysteria2 port hopping UDP/${HY2_PORT_HOPPING} -> ${HY2_PORT}"
+    ufw allow "${HY2_HOP_START}:${HY2_HOP_END}/udp" >/dev/null
+    $APT install -y -qq iptables >/dev/null || true
+    apply_hy2_porthop() {
+      local ipt="$1"
+      command -v "$ipt" >/dev/null 2>&1 || return 0
+      "$ipt" -t nat -C PREROUTING -p udp --dport "${HY2_HOP_START}:${HY2_HOP_END}" -j REDIRECT --to-ports "${HY2_PORT}" 2>/dev/null \
+        || "$ipt" -t nat -A PREROUTING -p udp --dport "${HY2_HOP_START}:${HY2_HOP_END}" -j REDIRECT --to-ports "${HY2_PORT}"
+    }
+    apply_hy2_porthop iptables
+    apply_hy2_porthop ip6tables
+    cat > /etc/systemd/system/gbvpn-hy2-porthop.service <<EOF
+[Unit]
+Description=GBVPN Hysteria2 UDP port-hopping redirect
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/bin/sh -c 'iptables -t nat -C PREROUTING -p udp --dport ${HY2_HOP_START}:${HY2_HOP_END} -j REDIRECT --to-ports ${HY2_PORT} 2>/dev/null || iptables -t nat -A PREROUTING -p udp --dport ${HY2_HOP_START}:${HY2_HOP_END} -j REDIRECT --to-ports ${HY2_PORT}; ip6tables -t nat -C PREROUTING -p udp --dport ${HY2_HOP_START}:${HY2_HOP_END} -j REDIRECT --to-ports ${HY2_PORT} 2>/dev/null || ip6tables -t nat -A PREROUTING -p udp --dport ${HY2_HOP_START}:${HY2_HOP_END} -j REDIRECT --to-ports ${HY2_PORT} || true'
+
+[Install]
+WantedBy=multi-user.target
+EOF
+    systemctl daemon-reload
+    systemctl enable gbvpn-hy2-porthop.service >/dev/null
+    systemctl restart gbvpn-hy2-porthop.service || true
+  fi
 fi
 
 echo "==> firewall"
@@ -260,7 +299,7 @@ if [ -n "$WS_DOMAIN" ]; then
   PROFILES="${PROFILES},{\"id\":\"ws-cdn\",\"label\":\"Резерв · CDN\",\"weight\":50,\"wsCdn\":{\"host\":\"${WS_DOMAIN}\",\"port\":443,\"path\":\"${WS_PATH}\",\"wsHost\":\"${WS_DOMAIN}\"}}"
 fi
 if [ -n "$HY2_DOMAIN" ]; then
-  PROFILES="${PROFILES},{\"id\":\"hysteria2\",\"label\":\"UDP · Hysteria2\",\"weight\":10,\"hysteria2\":{\"host\":\"${HY2_DOMAIN}\",\"port\":443,\"sni\":\"${HY2_DOMAIN}\"}}"
+  PROFILES="${PROFILES},{\"id\":\"hysteria2\",\"label\":\"UDP · Hysteria2\",\"weight\":10,\"hysteria2\":{\"host\":\"${HY2_DOMAIN}\",\"port\":${HY2_PORT},\"sni\":\"${HY2_DOMAIN}\",\"portHopping\":\"${HY2_PORT_HOPPING}\"}}"
 fi
 
 cat <<EOF
@@ -275,7 +314,7 @@ AGENT_TOKEN=${AGENT_TOKEN}
 PROFILES_JSON='[${PROFILES}]'
 
 ${WS_DOMAIN:+WS: point Cloudflare (proxied) for ${WS_DOMAIN} at this host and set origin port 8443 + Full(strict) TLS.}
-${HY2_DOMAIN:+HY2: keep UDP/443 open, certificates are issued by hysteria via ACME for ${HY2_DOMAIN}.}
+${HY2_DOMAIN:+HY2: keep UDP/${HY2_PORT} and hop range ${HY2_PORT_HOPPING}/udp open, certificates are issued by hysteria via ACME for ${HY2_DOMAIN}.}
 
 Facts: /etc/gbvpn/node.env
 EOF

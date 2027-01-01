@@ -72,5 +72,20 @@ describe('subscription links', () => {
       'upload=123; download=2500000000; total=7500000000; expire=0',
     );
     expect(headers['profile-web-page-url']).toBe('https://cabinet.example.com');
+    expect(headers['profile-update-interval']).toBe('3');
+  });
+
+  it('keeps exact GB metering values and honours a custom update interval', () => {
+    const headers = subscriptionHeaders({
+      uploaded: 1n,
+      downloaded: 1_073_741_824n,
+      total: 5_368_709_120n,
+      expire: 0,
+      updateIntervalHours: 6,
+    });
+    expect(headers['subscription-userinfo']).toBe(
+      'upload=1; download=1073741824; total=5368709120; expire=0',
+    );
+    expect(headers['profile-update-interval']).toBe('6');
   });
 });
